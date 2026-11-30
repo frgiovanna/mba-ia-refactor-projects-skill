@@ -1,11 +1,11 @@
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, current_app
 from database import db
 from models.task import Task
 from models.user import User
 from models.category import Category
-from datetime import datetime, timedelta
-from utils.helpers import format_date, calculate_percentage
-import json
+from datetime import timedelta
+from utils.time import utcnow
+from sqlalchemy import func
 
 report_bp = Blueprint('reports', __name__)
 
@@ -27,22 +27,12 @@ def summary_report():
     p4 = Task.query.filter_by(priority=4).count()
     p5 = Task.query.filter_by(priority=5).count()
 
-    all_tasks = Task.query.all()
-    overdue_count = 0
-    overdue_list = []
-    for t in all_tasks:
-        if t.due_date:
-            if t.due_date < datetime.utcnow():
-                if t.status != 'done' and t.status != 'cancelled':
-                    overdue_count = overdue_count + 1
-                    overdue_list.append({
-                        'id': t.id,
-                        'title': t.title,
-                        'due_date': str(t.due_date),
-                        'days_overdue': (datetime.utcnow() - t.due_date).days
-                    })
+    overdue_tasks = Task.query.filter(Task.due_date < utcnow(), Task.status.notin_(['done', 'cancelled'])).limit(100).all()
+    overdue_list = [{'id': t.id, 'title': t.title, 'due_date': str(t.due_date),
+                     'days_overdue': (utcnow() - t.due_date).days} for t in overdue_tasks]
+    overdue_count = Task.query.filter(Task.due_date < utcnow(), Task.status.notin_(['done', 'cancelled'])).count()
 
-    seven_days_ago = datetime.utcnow() - timedelta(days=7)
+    seven_days_ago = utcnow() - timedelta(days=7)
     recent_tasks = Task.query.filter(Task.created_at >= seven_days_ago).count()
 
     recent_done = Task.query.filter(
@@ -50,15 +40,15 @@ def summary_report():
         Task.updated_at >= seven_days_ago
     ).count()
 
-    users = User.query.all()
+    status_counts = db.session.query(Task.user_id, Task.status, func.count(Task.id)).group_by(Task.user_id, Task.status).all()
     user_stats = []
-    for u in users:
-        user_tasks = Task.query.filter_by(user_id=u.id).all()
-        total = len(user_tasks)
-        completed = 0
-        for t in user_tasks:
-            if t.status == 'done':
-                completed = completed + 1
+    counts_by_user = {}
+    for uid, task_status, count in status_counts:
+        counts_by_user.setdefault(uid, {})[task_status] = count
+    for u in User.query.limit(100).all():
+        per_status = counts_by_user.get(u.id, {})
+        total = sum(per_status.values())
+        completed = per_status.get('done', 0)
         user_stats.append({
             'user_id': u.id,
             'user_name': u.name,
@@ -68,7 +58,7 @@ def summary_report():
         })
 
     report = {
-        'generated_at': str(datetime.utcnow()),
+        'generated_at': str(utcnow()),
         'overview': {
             'total_tasks': total_tasks,
             'total_users': total_users,
@@ -102,7 +92,7 @@ def summary_report():
 
 @report_bp.route('/reports/user/<int:user_id>', methods=['GET'])
 def user_report(user_id):
-    user = User.query.get(user_id)
+    user = db.session.get(User, user_id)
     if not user:
         return jsonify({'error': 'Usuário não encontrado'}), 404
 
@@ -130,7 +120,7 @@ def user_report(user_id):
             high_priority = high_priority + 1
 
         if t.due_date:
-            if t.due_date < datetime.utcnow():
+            if t.due_date < utcnow():
                 if t.status != 'done' and t.status != 'cancelled':
                     overdue = overdue + 1
 
@@ -156,11 +146,12 @@ def user_report(user_id):
 
 @report_bp.route('/categories', methods=['GET'])
 def get_categories():
-    categories = Category.query.all()
+    categories = Category.query.limit(100).all()
+    task_counts = dict(db.session.query(Task.category_id, func.count(Task.id)).group_by(Task.category_id).all())
     result = []
     for c in categories:
         cat_data = c.to_dict()
-        cat_data['task_count'] = Task.query.filter_by(category_id=c.id).count()
+        cat_data['task_count'] = task_counts.get(c.id, 0)
         result.append(cat_data)
     return jsonify(result), 200
 
@@ -183,13 +174,14 @@ def create_category():
         db.session.add(category)
         db.session.commit()
         return jsonify(category.to_dict()), 201
-    except:
+    except Exception:
         db.session.rollback()
+        current_app.logger.exception('Failed to create category')
         return jsonify({'error': 'Erro ao criar categoria'}), 500
 
 @report_bp.route('/categories/<int:cat_id>', methods=['PUT'])
 def update_category(cat_id):
-    cat = Category.query.get(cat_id)
+    cat = db.session.get(Category, cat_id)
     if not cat:
         return jsonify({'error': 'Categoria não encontrada'}), 404
 
@@ -204,13 +196,14 @@ def update_category(cat_id):
     try:
         db.session.commit()
         return jsonify(cat.to_dict()), 200
-    except:
+    except Exception:
         db.session.rollback()
+        current_app.logger.exception('Failed to update category')
         return jsonify({'error': 'Erro ao atualizar'}), 500
 
 @report_bp.route('/categories/<int:cat_id>', methods=['DELETE'])
 def delete_category(cat_id):
-    cat = Category.query.get(cat_id)
+    cat = db.session.get(Category, cat_id)
     if not cat:
         return jsonify({'error': 'Categoria não encontrada'}), 404
 
@@ -218,6 +211,7 @@ def delete_category(cat_id):
         db.session.delete(cat)
         db.session.commit()
         return jsonify({'message': 'Categoria deletada'}), 200
-    except:
+    except Exception:
         db.session.rollback()
+        current_app.logger.exception('Failed to delete category')
         return jsonify({'error': 'Erro ao deletar'}), 500

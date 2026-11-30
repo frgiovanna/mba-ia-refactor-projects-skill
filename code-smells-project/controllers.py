@@ -1,15 +1,15 @@
-from flask import request, jsonify
+from flask import request, jsonify, current_app
 import models
 from database import get_db
 
 def listar_produtos():
     try:
         produtos = models.get_todos_produtos()
-        print("Listando " + str(len(produtos)) + " produtos")
+        current_app.logger.info("Products listed", extra={"count": len(produtos)})
         return jsonify({"dados": produtos, "sucesso": True}), 200
     except Exception as e:
-        print("ERRO: " + str(e))
-        return jsonify({"erro": str(e)}), 500
+        current_app.logger.exception("Failed to list products")
+        return jsonify({"erro": "Erro interno do servidor"}), 500
 
 def buscar_produto(id):
     try:
@@ -19,7 +19,8 @@ def buscar_produto(id):
         else:
             return jsonify({"erro": "Produto não encontrado", "sucesso": False}), 404
     except Exception as e:
-        return jsonify({"erro": str(e)}), 500
+        current_app.logger.exception("Failed to retrieve product")
+        return jsonify({"erro": "Erro interno do servidor"}), 500
 
 def criar_produto():
     try:
@@ -54,12 +55,11 @@ def criar_produto():
             return jsonify({"erro": "Categoria inválida. Válidas: " + str(categorias_validas)}), 400
 
         id = models.criar_produto(nome, descricao, preco, estoque, categoria)
-        print("Produto criado com ID: " + str(id))
         return jsonify({"dados": {"id": id}, "sucesso": True, "mensagem": "Produto criado"}), 201
 
     except Exception as e:
-        print("ERRO ao criar produto: " + str(e))
-        return jsonify({"erro": str(e)}), 500
+        current_app.logger.exception("Failed to create product")
+        return jsonify({"erro": "Erro interno do servidor"}), 500
 
 def atualizar_produto(id):
     try:
@@ -93,7 +93,8 @@ def atualizar_produto(id):
         return jsonify({"sucesso": True, "mensagem": "Produto atualizado"}), 200
 
     except Exception as e:
-        return jsonify({"erro": str(e)}), 500
+        current_app.logger.exception("Failed to update product")
+        return jsonify({"erro": "Erro interno do servidor"}), 500
 
 def deletar_produto(id):
     try:
@@ -103,10 +104,10 @@ def deletar_produto(id):
             return jsonify({"erro": "Produto não encontrado"}), 404
 
         models.deletar_produto(id)
-        print("Produto " + str(id) + " deletado")
         return jsonify({"sucesso": True, "mensagem": "Produto deletado"}), 200
     except Exception as e:
-        return jsonify({"erro": str(e)}), 500
+        current_app.logger.exception("Failed to delete product")
+        return jsonify({"erro": "Erro interno do servidor"}), 500
 
 def buscar_produtos():
     try:
@@ -123,7 +124,8 @@ def buscar_produtos():
         resultados = models.buscar_produtos(termo, categoria, preco_min, preco_max)
         return jsonify({"dados": resultados, "total": len(resultados), "sucesso": True}), 200
     except Exception as e:
-        return jsonify({"erro": str(e)}), 500
+        current_app.logger.exception("Failed to search products")
+        return jsonify({"erro": "Parâmetros de busca inválidos"}), 400
 
 def listar_usuarios():
     try:
@@ -131,7 +133,8 @@ def listar_usuarios():
 
         return jsonify({"dados": usuarios, "sucesso": True}), 200
     except Exception as e:
-        return jsonify({"erro": str(e)}), 500
+        current_app.logger.exception("Failed to list users")
+        return jsonify({"erro": "Erro interno do servidor"}), 500
 
 def buscar_usuario(id):
     try:
@@ -141,7 +144,8 @@ def buscar_usuario(id):
         else:
             return jsonify({"erro": "Usuário não encontrado"}), 404
     except Exception as e:
-        return jsonify({"erro": str(e)}), 500
+        current_app.logger.exception("Failed to retrieve user")
+        return jsonify({"erro": "Erro interno do servidor"}), 500
 
 def criar_usuario():
     try:
@@ -158,11 +162,11 @@ def criar_usuario():
             return jsonify({"erro": "Nome, email e senha são obrigatórios"}), 400
 
         id = models.criar_usuario(nome, email, senha)
-        print("Usuário criado: " + email)
         return jsonify({"dados": {"id": id}, "sucesso": True}), 201
 
     except Exception as e:
-        return jsonify({"erro": str(e)}), 500
+        current_app.logger.exception("Failed to create user")
+        return jsonify({"erro": "Erro interno do servidor"}), 500
 
 def login():
     try:
@@ -176,14 +180,13 @@ def login():
         usuario = models.login_usuario(email, senha)
         if usuario:
 
-            print("Login bem-sucedido: " + email)
             return jsonify({"dados": usuario, "sucesso": True, "mensagem": "Login OK"}), 200
         else:
-            print("Login falhou: " + email)
             return jsonify({"erro": "Email ou senha inválidos", "sucesso": False}), 401
 
     except Exception as e:
-        return jsonify({"erro": str(e)}), 500
+        current_app.logger.exception("Failed to authenticate user")
+        return jsonify({"erro": "Erro interno do servidor"}), 500
 
 def criar_pedido():
     try:
@@ -205,9 +208,7 @@ def criar_pedido():
         if "erro" in resultado:
             return jsonify({"erro": resultado["erro"], "sucesso": False}), 400
 
-        print("ENVIANDO EMAIL: Pedido " + str(resultado["pedido_id"]) + " criado para usuario " + str(usuario_id))
-        print("ENVIANDO SMS: Seu pedido foi recebido!")
-        print("ENVIANDO PUSH: Novo pedido recebido pelo sistema")
+        current_app.logger.info("Order notification queued", extra={"order_id": resultado["pedido_id"]})
 
         return jsonify({
             "dados": resultado,
@@ -216,15 +217,16 @@ def criar_pedido():
         }), 201
 
     except Exception as e:
-        print("ERRO CRITICO ao criar pedido: " + str(e))
-        return jsonify({"erro": str(e)}), 500
+        current_app.logger.exception("Failed to create order")
+        return jsonify({"erro": "Erro interno do servidor"}), 500
 
 def listar_pedidos_usuario(usuario_id):
     try:
         pedidos = models.get_pedidos_usuario(usuario_id)
         return jsonify({"dados": pedidos, "sucesso": True}), 200
     except Exception as e:
-        return jsonify({"erro": str(e)}), 500
+        current_app.logger.exception("Failed to list user orders")
+        return jsonify({"erro": "Erro interno do servidor"}), 500
 
 def listar_todos_pedidos():
     try:
@@ -232,7 +234,8 @@ def listar_todos_pedidos():
         pedidos = models.get_todos_pedidos()
         return jsonify({"dados": pedidos, "sucesso": True}), 200
     except Exception as e:
-        return jsonify({"erro": str(e)}), 500
+        current_app.logger.exception("Failed to list orders")
+        return jsonify({"erro": "Erro interno do servidor"}), 500
 
 def atualizar_status_pedido(pedido_id):
     try:
@@ -244,22 +247,19 @@ def atualizar_status_pedido(pedido_id):
 
         models.atualizar_status_pedido(pedido_id, novo_status)
 
-        if novo_status == "aprovado":
-            print("NOTIFICAÇÃO: Pedido " + str(pedido_id) + " foi aprovado! Preparar envio.")
-        if novo_status == "cancelado":
-            print("NOTIFICAÇÃO: Pedido " + str(pedido_id) + " cancelado. Devolver estoque.")
-
         return jsonify({"sucesso": True, "mensagem": "Status atualizado"}), 200
 
     except Exception as e:
-        return jsonify({"erro": str(e)}), 500
+        current_app.logger.exception("Failed to update order status")
+        return jsonify({"erro": "Erro interno do servidor"}), 500
 
 def relatorio_vendas():
     try:
         relatorio = models.relatorio_vendas()
         return jsonify({"dados": relatorio, "sucesso": True}), 200
     except Exception as e:
-        return jsonify({"erro": str(e)}), 500
+        current_app.logger.exception("Failed to build sales report")
+        return jsonify({"erro": "Erro interno do servidor"}), 500
 
 def health_check():
     try:
@@ -281,12 +281,8 @@ def health_check():
                 "usuarios": usuarios,
                 "pedidos": pedidos
             },
-
-            "versao": "1.0.0",
-            "ambiente": "producao",
-            "db_path": "loja.db",
-            "debug": True,
-            "secret_key": "minha-chave-super-secreta-123"
+            "versao": "1.0.0"
         }), 200
-    except Exception as e:
-        return jsonify({"status": "erro", "detalhes": str(e)}), 500
+    except Exception:
+        current_app.logger.exception("Health check failed")
+        return jsonify({"status": "erro", "detalhes": "Banco de dados indisponível"}), 500
